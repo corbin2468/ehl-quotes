@@ -384,7 +384,7 @@ footer b{display:block;font-size:14px;font-weight:800;color:var(--fg);margin-bot
 
 <script>
 // iPhone keeps the old page for a while after an update; check for a newer one and load it
-const EHL_BUILD="1796243394";
+const EHL_BUILD="1796243928";
 function ehlCheck(){
   if(window.EHL_BUSY && window.EHL_BUSY()) return;
   fetch(location.pathname+"?check="+Date.now(),{cache:"no-store"}).then(r=>r.text()).then(t=>{
@@ -565,7 +565,7 @@ function rawMeasured(o, aerial){
 // measured with true map scale on the Top view, and Option 1 footage comes from the front lines.
 function widthScale(){
   const f=S.photos.find(x=>!x.aerial && x.widthRef), t=S.photos.find(x=>x.aerial && x.widthRef && x.scale);
-  if(!f || !t || (f.scale && !["ai","width"].includes(f.scale.src))) return;
+  if(!f || !t || (f.scale && !["ai","width","box","camera"].includes(f.scale.src))) return;
   const st=t.aerial.street, d=[t.widthRef.b[0]-t.widthRef.a[0], t.widthRef.b[1]-t.widthRef.a[1]];
   // only the part of the width that runs along the street shows as width in the front photo
   const px = st!=null ? Math.abs(d[0]*Math.cos(rad(st))+d[1]*Math.sin(rad(st))) : Math.hypot(d[0],d[1]);
@@ -578,13 +578,25 @@ function widthScale(){
 // Last resort when the AI found no door or window to measure by and the Top view outline didn't come through:
 // Google's building outline (Solar API) gives the house's real width, which sets the front's scale.
 function boxScale(){
-  const f=S.photos.find(x=>!x.aerial && x.widthRef && !x.scale), t=S.photos.find(x=>x.aerial);
+  const f=S.photos.find(x=>!x.aerial && x.widthRef && (!x.scale || x.scale.src==="camera")), t=S.photos.find(x=>x.aerial);
   const bb=t && t.aerial.roof && t.aerial.roof.raw && t.aerial.roof.raw.boundingBox; if(!f || !bb || !bb.sw || !bb.ne) return;
   const lat0=(bb.sw.latitude+bb.ne.latitude)/2, dx=(bb.ne.longitude-bb.sw.longitude)*111320*Math.cos(rad(lat0)), dy=(bb.ne.latitude-bb.sw.latitude)*110574;
   const st=t.aerial.street, w = st!=null ? Math.abs(dx*Math.cos(rad(st)))+Math.abs(dy*Math.sin(rad(st))) : Math.max(dx,dy);
   const ft=Math.round(w*3.28084*0.95), a=f.widthRef.a, b=[f.widthRef.b[0], a[1]]; // the box runs a little past the walls
   if(ft<20 || ft>250 || Math.abs(b[0]-a[0])<f.w*0.15) return;
   f.scale={a, b, ft, src:"box"};
+}
+// Always-there fallback for a Street View photo: Google says where the camera stands and how wide it looks
+// (fov), so the house front's distance gives feet per pixel with no AI at all. The geocoded point is near the
+// middle of the house, so the front wall is taken as about 6 m closer.
+function camScale(){
+  for(const p of S.photos){ const v=p.sv; if(p.aerial || p.scale || !v || !v.loc || !v.house || !v.fov) continue;
+    if(![1,2,3,4,5].some(o=>p.lines[o].length)) continue;
+    const dLat=rad(v.house.lat-v.loc.lat), dLng=rad(v.house.lng-v.loc.lng);
+    const h=Math.sin(dLat/2)**2+Math.cos(rad(v.loc.lat))*Math.cos(rad(v.house.lat))*Math.sin(dLng/2)**2;
+    const d=Math.max(8, 6371000*2*Math.asin(Math.sqrt(h))-6), ft=Math.round(2*d*Math.tan(rad(v.fov/2))*3.28084);
+    if(ft<20 || ft>600) continue;
+    p.scale={a:[0,p.h/2], b:[p.w,p.h/2], ft, src:"camera"} }
 }
 // Which runs a package's footage comes from, line by line, with the feet each one counts for. The quote's totals
 // and the footage map both come from this, so the map can never disagree with the price.
@@ -1054,6 +1066,7 @@ $("scaleDone").onclick=()=>{
 function syncScale(){ const p=P(); if(!p) return;
   $("scaleTxt").textContent = !p.scale ? "Scale not set, so footage can't be measured yet" :
     p.scale.src==="map" ? "Scale: exact, from the satellite map. Gable edges count 30% extra for the pitch" :
+    p.scale.src==="camera" ? `Scale: from the Street View camera's distance to the house (about ${p.scale.ft} ft across the photo). Set scale on the garage door if it looks off` :
     p.scale.src==="box" ? `Scale: the house is about ${p.scale.ft} ft wide on Google's building map` :
     p.scale.src==="width" ? `Scale: the house is ${p.scale.ft} ft wide on the satellite map` :
     p.scale.src==="ai" ? `Scale: AI used the ${p.scale.what||"garage door"} (${p.scale.ft} ft)${p.scale.n>1?`, checked against ${p.scale.n-1} more`:""}` :
@@ -1247,10 +1260,10 @@ Put one short sentence about anything you were unsure of in "note".`;
   let refs=(Array.isArray(out.references)?out.references:[]).filter(r=>!/front width/i.test(r&&r.what||"")).filter(r=>r&&Array.isArray(r.a)&&Array.isArray(r.b)&&+r.feet>0)
     .map(r=>({a:dn(r.a),b:dn(r.b),ft:+r.feet,what:String(r.what||"").slice(0,40)})).filter(r=>dist(r.a,r.b)>4);
   // keep every reference from every run on this photo, so drawing Option 2 can't swing Option 1's footage
-  refs=(p.aiRefs||[]).concat(refs); if(!p.scale || p.scale.src==="ai") p.aiRefs=refs;
+  refs=(p.aiRefs||[]).concat(refs); if(!p.scale || ["ai","camera","box"].includes(p.scale.src)) p.aiRefs=refs;
   const big=refs.filter(r=>r.ft>=6); if(big.length) refs.splice(0,refs.length,...big);
   refs.sort((x,y)=>x.ft/dist(x.a,x.b)-y.ft/dist(y.a,y.b));
-  if((!p.scale || p.scale.src==="ai") && refs.length){ const m=refs[Math.floor((refs.length-1)/2)]; p.scale={...m,src:"ai",n:refs.length} }
+  if((!p.scale || ["ai","camera","box"].includes(p.scale.src)) && refs.length){ const m=refs[Math.floor((refs.length-1)/2)]; p.scale={...m,src:"ai",n:refs.length} }
   return {lines:lines.length, nb, note:out.note||""};
 }
 // Double-check pass: the AI sees its own lines drawn on the photo, enlarged, and moves the points onto the
@@ -2137,7 +2150,7 @@ function setStatus2(t){ $("status2").textContent=t||"" }
 function clearShots(){ S.shotGen=(S.shotGen||0)+1; $("shots").innerHTML=""; shotFiles=[]; $("btnShare").hidden=$("btnSave").hidden=true;
   $("mapBox").innerHTML=""; $("btnMapShare").hidden=true; mapFile=null; S.shotSig=null; setStatus2("") }
 const shotSig = () => JSON.stringify([S.kind,XO.map(o=>priceOf(o)),S.bulb,[1,2,3].map(k=>priceOf(4,k)),S.color,S.xcustom,S.night,S.disp,S.dispPick,S.spacing,S.custom,S.rev]);
-function changed(){ S.rev=(S.rev||0)+1; widthScale(); boxScale(); draw(); renderTabs(); updateNumbers(); syncBush(); syncSvCtl(); if(!$("btnAI").dataset.sure) syncAIBtn() }
+function changed(){ S.rev=(S.rev||0)+1; widthScale(); boxScale(); camScale(); draw(); renderTabs(); updateNumbers(); syncBush(); syncSvCtl(); if(!$("btnAI").dataset.sure) syncAIBtn() }
 function refresh(){ const has=S.photos.length>0; $("empty").hidden=has; cv.hidden=!has; $("work").hidden=!has; $("zoomBar").hidden=!has; syncLock(); renderTabs(); draw(); updateNumbers(); syncBush(); syncSvCtl() ; syncAIBtn() }
 window.addEventListener("resize",()=>draw());
 loadLocal(); buildPrices(); buildDisp(); syncDisp(); syncColor(); syncNight(); syncBulb(); syncLook(); setKind(S.kind); refresh();
