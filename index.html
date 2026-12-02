@@ -384,7 +384,7 @@ footer b{display:block;font-size:14px;font-weight:800;color:var(--fg);margin-bot
 
 <script>
 // iPhone keeps the old page for a while after an update; check for a newer one and load it
-const EHL_BUILD="1796243928";
+const EHL_BUILD="1796247024";
 function ehlCheck(){
   if(window.EHL_BUSY && window.EHL_BUSY()) return;
   fetch(location.pathname+"?check="+Date.now(),{cache:"no-store"}).then(r=>r.text()).then(t=>{
@@ -590,13 +590,18 @@ function boxScale(){
 // (fov), so the house front's distance gives feet per pixel with no AI at all. The geocoded point is near the
 // middle of the house, so the front wall is taken as about 6 m closer.
 function camScale(){
-  for(const p of S.photos){ const v=p.sv; if(p.aerial || p.scale || !v || !v.loc || !v.house || !v.fov) continue;
+  for(const p of S.photos){ const v=p.sv; if(p.aerial || p.scale) continue;
+    if(!v || !v.loc || !v.house || !v.fov){ p.camWhy=!v?"not a Street View photo":"no camera position"; continue }
     if(![1,2,3,4,5].some(o=>p.lines[o].length)) continue;
     const dLat=rad(v.house.lat-v.loc.lat), dLng=rad(v.house.lng-v.loc.lng);
     const h=Math.sin(dLat/2)**2+Math.cos(rad(v.loc.lat))*Math.cos(rad(v.house.lat))*Math.sin(dLng/2)**2;
     const d=Math.max(8, 6371000*2*Math.asin(Math.sqrt(h))-6), ft=Math.round(2*d*Math.tan(rad(v.fov/2))*3.28084);
-    if(ft<20 || ft>600) continue;
-    p.scale={a:[0,p.h/2], b:[p.w,p.h/2], ft, src:"camera"} }
+    p.camWhy=`camera ${Math.round(d)} m away, ${ft} ft wide`;
+    if(ft<20 || ft>2500) continue;
+    // Google's address point can sit off the house (deep lots, long drives), so keep the house's own width,
+    // as the AI marked it, between 40 and 110 ft, the range of houses he lights
+    let k=1; if(p.widthRef){ const w=Math.abs(p.widthRef.b[0]-p.widthRef.a[0])/p.w*ft; if(w>0) k=Math.min(110,Math.max(40,w))/w }
+    p.scale={a:[0,p.h/2], b:[p.w,p.h/2], ft:Math.round(ft*k), src:"camera"} }
 }
 // Which runs a package's footage comes from, line by line, with the feet each one counts for. The quote's totals
 // and the footage map both come from this, so the map can never disagree with the price.
@@ -1064,7 +1069,7 @@ $("scaleDone").onclick=()=>{
   else if(S.scalePts.length) return setStatus("Tap both ends, then pick the length.", true);
   S.mode="draw"; $("scaleBox").hidden=true; changed() };
 function syncScale(){ const p=P(); if(!p) return;
-  $("scaleTxt").textContent = !p.scale ? "Scale not set, so footage can't be measured yet" :
+  $("scaleTxt").textContent = !p.scale ? "Scale not set, so footage can't be measured yet"+(p.camWhy?` (${p.camWhy})`:"") :
     p.scale.src==="map" ? "Scale: exact, from the satellite map. Gable edges count 30% extra for the pitch" :
     p.scale.src==="camera" ? `Scale: from the Street View camera's distance to the house (about ${p.scale.ft} ft across the photo). Set scale on the garage door if it looks off` :
     p.scale.src==="box" ? `Scale: the house is about ${p.scale.ft} ft wide on Google's building map` :
