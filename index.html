@@ -384,7 +384,7 @@ footer b{display:block;font-size:14px;font-weight:800;color:var(--fg);margin-bot
 
 <script>
 // iPhone keeps the old page for a while after an update; check for a newer one and load it
-const EHL_BUILD="1796247097";
+const EHL_BUILD="1796247197";
 function ehlCheck(){
   if(window.EHL_BUSY && window.EHL_BUSY()) return;
   fetch(location.pathname+"?check="+Date.now(),{cache:"no-store"}).then(r=>r.text()).then(t=>{
@@ -565,7 +565,7 @@ function rawMeasured(o, aerial){
 // measured with true map scale on the Top view, and Option 1 footage comes from the front lines.
 function widthScale(){
   const f=S.photos.find(x=>!x.aerial && x.widthRef), t=S.photos.find(x=>x.aerial && x.widthRef && x.scale);
-  if(!f || !t || (f.scale && !["ai","width","box","camera"].includes(f.scale.src))) return;
+  if(!f || !t || (f.scale && !["ai","width","box","camera","estimate"].includes(f.scale.src))) return;
   const st=t.aerial.street, d=[t.widthRef.b[0]-t.widthRef.a[0], t.widthRef.b[1]-t.widthRef.a[1]];
   // only the part of the width that runs along the street shows as width in the front photo
   const px = st!=null ? Math.abs(d[0]*Math.cos(rad(st))+d[1]*Math.sin(rad(st))) : Math.hypot(d[0],d[1]);
@@ -578,7 +578,7 @@ function widthScale(){
 // Last resort when the AI found no door or window to measure by and the Top view outline didn't come through:
 // Google's building outline (Solar API) gives the house's real width, which sets the front's scale.
 function boxScale(){
-  const f=S.photos.find(x=>!x.aerial && x.widthRef && (!x.scale || x.scale.src==="camera")), t=S.photos.find(x=>x.aerial);
+  const f=S.photos.find(x=>!x.aerial && x.widthRef && (!x.scale || ["camera","estimate"].includes(x.scale.src))), t=S.photos.find(x=>x.aerial);
   const bb=t && t.aerial.roof && t.aerial.roof.raw && t.aerial.roof.raw.boundingBox; if(!f || !bb || !bb.sw || !bb.ne) return;
   const lat0=(bb.sw.latitude+bb.ne.latitude)/2, dx=(bb.ne.longitude-bb.sw.longitude)*111320*Math.cos(rad(lat0)), dy=(bb.ne.latitude-bb.sw.latitude)*110574;
   const st=t.aerial.street, w = st!=null ? Math.abs(dx*Math.cos(rad(st)))+Math.abs(dy*Math.sin(rad(st))) : Math.max(dx,dy);
@@ -602,6 +602,10 @@ function camScale(){
     // as the AI marked it, between 40 and 110 ft, the range of houses he lights
     let k=1; if(p.widthRef){ const w=Math.abs(p.widthRef.b[0]-p.widthRef.a[0])/p.w*ft; if(w>0) k=Math.min(110,Math.max(40,w))/w }
     p.scale={a:[0,p.h/2], b:[p.w,p.h/2], ft:Math.round(ft*k), src:"camera"} }
+  // A photo he drops in has no map or camera behind it: the AI's own estimate of the house's width sets the scale
+  for(const p of S.photos){ const r=p.widthRef; if(p.aerial || p.scale || !r || !(r.est>=25 && r.est<=200)) continue;
+    const a=r.a, b=[r.b[0], a[1]]; if(Math.abs(b[0]-a[0])<p.w*0.1) continue;
+    p.scale={a, b, ft:Math.round(r.est), src:"estimate"}; p.camWhy="" }
 }
 // Which runs a package's footage comes from, line by line, with the feet each one counts for. The quote's totals
 // and the footage map both come from this, so the map can never disagree with the price.
@@ -1071,6 +1075,7 @@ $("scaleDone").onclick=()=>{
 function syncScale(){ const p=P(); if(!p) return;
   $("scaleTxt").textContent = !p.scale ? "Scale not set, so footage can't be measured yet"+(p.camWhy?` (${p.camWhy})`:"") :
     p.scale.src==="map" ? "Scale: exact, from the satellite map. Gable edges count 30% extra for the pitch" :
+    p.scale.src==="estimate" ? `Scale: the AI estimates the house is ${p.scale.ft} ft wide. Set scale on the garage door to make it exact` :
     p.scale.src==="camera" ? `Scale: from the Street View camera's distance to the house (about ${p.scale.ft} ft across the photo). Set scale on the garage door if it looks off` :
     p.scale.src==="box" ? `Scale: the house is about ${p.scale.ft} ft wide on Google's building map` :
     p.scale.src==="width" ? `Scale: the house is ${p.scale.ft} ft wide on the satellite map` :
@@ -1233,7 +1238,7 @@ ${opts.includes(3)?"":"Return an empty \"bushes\" array."}
 Lines already drawn for lower options (do not repeat these): ${JSON.stringify(existing)}
 
 Also give up to 3 "references" for measuring: objects of known size that sit on the front wall of the house, close to the roofline you drew. For each, give its two end points and its real size in feet. Good ones: two-car garage door width 16, one-car garage door width 9, garage door height 7, front door width 3, front door height 6.67 (6 ft 8 in), standard window width 3. Put the points exactly on the object's edges. Skip anything far in front of or behind the house wall. Use an empty array if nothing fits.${opts.includes(1)?`
-Also add one more reference with "what" exactly "front width" and "feet" 1: point a on the far-left outer corner of the house and point b on the far-right outer corner, at the eave line, so it spans the whole house as seen from the street, garage and every wing included.`:""}
+Also add one more reference with "what" exactly "front width" and "feet" set to your best estimate of that width in real feet (count windows, doors and garage bays; most houses here are 45 to 100 feet across): point a on the far-left outer corner of the house and point b on the far-right outer corner, at the eave line, so it spans the whole house as seen from the street, garage and every wing included.`:""}
 Put one short sentence about anything you were unsure of in "note".`;
   const client=await getAI();
   const resp = await client.beta.messages.stream({
@@ -1259,16 +1264,16 @@ Put one short sentence about anything you were unsure of in "note".`;
   if(opts.includes(3) && Array.isArray(out.bushes)){ p.bushes=aiBushes(out.bushes, dn, p); nb=p.bushes.length }
   // the house's full width, seen from the street: on the Top view it has true map scale, and it sets the front's scale
   const wr=(Array.isArray(out.references)?out.references:[]).find(r=>r&&/front width/i.test(r.what||"")&&Array.isArray(r.a)&&Array.isArray(r.b));
-  if(opts.includes(1)) p.widthRef = wr ? {a:dn(wr.a), b:dn(wr.b)} : null;
+  if(opts.includes(1)) p.widthRef = wr ? {a:dn(wr.a), b:dn(wr.b), est:p.aerial?0:+wr.feet} : null;
   if(p.aerial) return {lines:lines.length, nb, note:out.note||""};
   // several references, keep the middle one so one bad guess can't throw off the footage
   let refs=(Array.isArray(out.references)?out.references:[]).filter(r=>!/front width/i.test(r&&r.what||"")).filter(r=>r&&Array.isArray(r.a)&&Array.isArray(r.b)&&+r.feet>0)
     .map(r=>({a:dn(r.a),b:dn(r.b),ft:+r.feet,what:String(r.what||"").slice(0,40)})).filter(r=>dist(r.a,r.b)>4);
   // keep every reference from every run on this photo, so drawing Option 2 can't swing Option 1's footage
-  refs=(p.aiRefs||[]).concat(refs); if(!p.scale || ["ai","camera","box"].includes(p.scale.src)) p.aiRefs=refs;
+  refs=(p.aiRefs||[]).concat(refs); if(!p.scale || ["ai","camera","box","estimate"].includes(p.scale.src)) p.aiRefs=refs;
   const big=refs.filter(r=>r.ft>=6); if(big.length) refs.splice(0,refs.length,...big);
   refs.sort((x,y)=>x.ft/dist(x.a,x.b)-y.ft/dist(y.a,y.b));
-  if((!p.scale || ["ai","camera","box"].includes(p.scale.src)) && refs.length){ const m=refs[Math.floor((refs.length-1)/2)]; p.scale={...m,src:"ai",n:refs.length} }
+  if((!p.scale || ["ai","camera","box","estimate"].includes(p.scale.src)) && refs.length){ const m=refs[Math.floor((refs.length-1)/2)]; p.scale={...m,src:"ai",n:refs.length} }
   return {lines:lines.length, nb, note:out.note||""};
 }
 // Double-check pass: the AI sees its own lines drawn on the photo, enlarged, and moves the points onto the
