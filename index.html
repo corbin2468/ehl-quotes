@@ -384,7 +384,7 @@ footer b{display:block;font-size:14px;font-weight:800;color:var(--fg);margin-bot
 
 <script>
 // iPhone keeps the old page for a while after an update; check for a newer one and load it
-const EHL_BUILD="1796247024";
+const EHL_BUILD="1796247097";
 function ehlCheck(){
   if(window.EHL_BUSY && window.EHL_BUSY()) return;
   fetch(location.pathname+"?check="+Date.now(),{cache:"no-store"}).then(r=>r.text()).then(t=>{
@@ -1504,7 +1504,7 @@ async function getHouse(){
   try{
     const g=await geocode(addr,key);
     const pano=await panoNear(g.loc,key,60) || await panoNear(g.loc,key,150);
-    let top=null, topErr=""; try{ top=await topView(g.loc, pano&&pano.loc, key) }catch(e){ topErr=e&&e.mine||"" }
+    let top=null, topErr=""; try{ top=await topView(g.loc, pano&&pano.loc, key) }catch(e){ topErr=e&&e.mine||("No satellite Top view: "+String(e&&e.message||e).slice(0,160)) }
     if(!pano && !top) throw {mine:"Google has no Street View near this house. Add a screenshot instead."+(topErr?" "+topErr:"")};
     // a new address replaces the old Google shots; your own photos stay only if it's the same house
     S.photos = addr===S.houseAddr ? S.photos.filter(p=>!p.sv && !p.aerial) : []; S.houseAddr=addr;
@@ -1527,9 +1527,12 @@ async function getHouse(){
 // Straight-down satellite photo at a known zoom, so feet come from the map itself, not a guess.
 const TOP_ZOOM = 20;
 async function topView(house, street, key){
-  const r=await fetch(`${GM}staticmap?center=${house.lat},${house.lng}&zoom=${TOP_ZOOM}&size=640x640&scale=2&maptype=satellite&key=${key}`);
-  if(!r.ok) throw {mine:"To get the satellite Top view, turn on “Maps Static API” for your Google key."};
-  const c=await loadCanvas(URL.createObjectURL(await r.blob()));
+  let r; try{ r=await fetch(`${GM}staticmap?center=${house.lat},${house.lng}&zoom=${TOP_ZOOM}&size=640x640&scale=2&maptype=satellite&key=${key}`) }
+  catch(e){ throw {mine:"No satellite Top view: Google refused the request (often the key's “Maps Static API” is off, or billing needs attention in Google Cloud)."} }
+  // Google puts its reason in the reply's text, so show it word for word
+  if(!r.ok){ const why=(await r.text().catch(()=>"")).replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,220);
+    throw {mine:`No satellite Top view. Google says (${r.status}): “${why||"no reason given"}”`} }
+  const c=await loadCanvas(URL.createObjectURL(await r.blob())).catch(()=>{ throw {mine:"No satellite Top view: Google sent something that isn't a picture."} });
   const mPerPx=156543.03392*Math.cos(rad(house.lat))/2**TOP_ZOOM*640/c.width;
   const p=newPhoto(c,"Top",null);
   p.aerial={street: street ? bearing(house,street) : null, center:house, mpp:mPerPx};
